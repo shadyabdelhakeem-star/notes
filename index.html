@@ -291,7 +291,8 @@ function filesHTML(x) {
   return '<div class="files">' + x.files.map(function (f) {
     return '<div class="file"><span>📄</span><span class="nm"><bdi>' + esc(f.name) + '</bdi></span>' +
       '<span class="sz">' + fmtSize(f.size) + '</span>' +
-      '<button data-open-file="' + f.fid + '">فتح</button></div>';
+      '<button data-open-file="' + f.fid + '">فتح</button>' +
+      '<button type="button" data-reread="' + esc(x.id) + '" title="إعادة قراءة" aria-label="إعادة قراءة">🔄</button></div>';
   }).join('') + '</div>';
 }
 
@@ -426,7 +427,8 @@ function renderItem() {
   body += '<div class="fld"><label>نص الملاحظة (بالحرف)</label><textarea id="itText">' + esc(x.text || '') + '</textarea></div>';
 
   body += '<div class="fld"><label>الملفات الأصلية</label><div class="pickrow"><button id="btnAddFile" type="button">📎 إضافة ملف (PDF / Word / Excel / HTML)</button>' +
-    '<button id="btnAddImg" type="button">🖼 إضافة صورة</button></div>';
+    '<button id="btnAddImg" type="button">🖼 إضافة صورة</button>' +
+    (x.files && x.files.length ? '<button id="btnReread" type="button">🔄 إعادة قراءة</button>' : '') + '</div>';
   if (x.files && x.files.length) {
     body += '<div class="files">' + x.files.map(function (f) {
       return '<div class="file"><span>📄</span><span class="nm"><bdi>' + esc(f.name) + '</bdi></span><span class="sz">' + fmtSize(f.size) + '</span>' +
@@ -441,8 +443,7 @@ function renderItem() {
   }
 
   body += '<div class="fld"><label>المحتوى المستخرج' + ((x.files || []).some(function (f) { return f.approx; }) ? ' <span class="tag w">تقريبي — يحتاج مراجعة</span>' : '') + '</label>' +
-    '<div class="content" id="itContent" style="max-height:50vh;overflow:auto">' + (x.content ? esc(x.content) : '— مفيش محتوى مستخرج —') + '</div>' +
-    (x.content && x.content.length > 4000 ? '<p class="hint">معروض أول ٤٠٠٠ حرف — البحث بيشمل النص كله.</p>' : '') + '</div>';
+    '<div class="content" id="itContent" style="max-height:50vh;overflow:auto">' + (x.content ? esc(x.content) : '— مفيش محتوى مستخرج —') + '</div></div>';
 
   body += '<div class="btnrow"><button id="itCancel" type="button">رجوع</button>' +
     '<button id="itSave" type="button" class="primary">حفظ</button></div>';
@@ -567,6 +568,151 @@ function compressFile(file) {
 }
 
 /* ---------- فتح ملف محفوظ ---------- */
+// قفل بسيط يمنع تشغيل قراءتين في نفس الوقت
+var rereadBusy = false;
+
+// نص رسالة نتيجة إعادة القراءة
+function rereadMsg(r) {
+  if (!r.ok) return 'الملف مش مقروء';
+  return 'اتقرأ: ' + ar(r.chars) + ' حرف' +
+    (r.rows > 0 ? ' — ' + ar(r.rows) + ' صف جدول' : '') +
+    (r.unreadable > 0 ? ' — ' + ar(r.unreadable) + ' ملف مش مقروء' : '');
+}
+
+// يعيد استخراج محتوى كل ملفات البند من أصولها ويستبدل المحتوى القديم
+async function rereadFiles(x, onProgress) {
+  var files = (x && x.files) || [];
+  var total = files.length;
+  if (!total) return { ok: false, chars: 0, rows: 0, files: 0, unreadable: 0 };
+  var texts = [];
+  var bad = 0;
+
+  // p و n تفاصيل اختيارية جاية من المستخرج نفسه (زي رقم الصفحة وعدد الصفحات)
+  function report(done, name, p, n) {
+    if (!onProgress) return;
+    try { onProgress(done, total, name, p, n); } catch (e) { /* عرض التقدم مايوقفش القراءة */ }
+  }
+
+  async function readOne(f, idx) {
+    report(idx, f.name);
+    try {
+      var b64 = await FW.getFile(f.fid);
+      if (!b64) throw new Error('مش قادر أجيب الملف');
+      var bin = atob(b64);
+      var arr = new Uint8Array(bin.length);
+
+      for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      var file = new File([arr], f.name, { type: f.mime || 'application/octet-stream' });
+      var r = await FWX.extract(file, function (p, n) { report(idx, f.name, p, n); });
+      // Firestore بيرفض undefined، فكل القيم لازم تكون معرّفة
+      f.unreadable = !!r.unreadable;
+      f.why = r.why || '';
+      f.approx = !!r.approx;
+      f.pages = r.pages == null ? null : r.pages;
+      f.sheets = r.sheets == null ? null : r.sheets;
+      if (f.unreadable) bad++;
+      else if (r.text && r.text.trim()) texts.push(r.text);
+    } catch (e) {
+      bad++;
+      f.unreadable = true;
+      f.approx = false;
+      f.why = (e && e.message) || 'حصل خطأ أثناء القراءة';
+    }
+    report(idx + 1, f.name);
+  }
+
+  for (var k = 0; k < total; k++) await readOne(files[k], k);
+
+  // مفيش أي نص طلع: المحتوى القديم يفضل زي ما هو
+  var ok = texts.length > 0;
+  if (ok) x.content = texts.join('\n\n');
+  var content = x.content || '';
+  var rows = content.split('\n').filter(function (l) { return l.indexOf(' | ') !== -1; }).length;
+  return { ok: ok, chars: content.length, rows: rows, files: total, unreadable: bad };
+}
+
+// إعادة قراءة بند من الكارت من غير ما يتفتح
+async function rereadItemById(id) {
+
+  if (rereadBusy) { toast('فيه قراءة شغالة، استنى لما تخلص'); return; }
+  function find() {
+    return (M().items || []).filter(function (y) { return String(y.id) === String(id); })[0];
+  }
+  var x = find();
+  if (!x) { toast('البند مش موجود'); return; }
+  rereadBusy = true;
+  try {
+    toast('بعيد قراءة الملفات…');
+    var r = await rereadFiles(x);
+    if (r.files) {
+      // لو النموذج اتحدّث أثناء القراءة، ننقل النتيجة للنسخة الحالية من البند
+      var cur = find();
+      if (!cur) { toast('البند مش موجود'); return; }
+      if (cur !== x) {
+        if (r.ok) cur.content = x.content;
+        (cur.files || []).forEach(function (cf) {
+          x.files.forEach(function (f) {
+            if (f.fid !== cf.fid) return;
+            cf.unreadable = f.unreadable;
+            cf.why = f.why;
+            cf.approx = f.approx;
+            cf.pages = f.pages == null ? null : f.pages;
+            cf.sheets = f.sheets == null ? null : f.sheets;
+          });
+        });
+      }
+      await save();
+      render();
+    }
+    toast(rereadMsg(r));
+  } catch (e) {
+
+    toast('مش قادر أكمل إعادة القراءة');
+  } finally {
+    rereadBusy = false;
+  }
+}
+
+// إعادة قراءة ملفات البند المفتوح في الشيت ثم حفظه
+async function rereadCurrentDraft() {
+  if (!draft) return;
+  if (rereadBusy) { toast('فيه قراءة شغالة، استنى لما تخلص'); return; }
+  rereadBusy = true;
+  var btn = document.getElementById('btnReread');
+  if (btn) btn.disabled = true;
+  try {
+    collectDraft();
+    var d = draft;
+    var r = await rereadFiles(d, function (done, total, name, p, n) {
+      var el = document.getElementById('fileProg');
+      if (!el || draft !== d) return;
+      var extra = '';
+      if (typeof p === 'string') extra = ' — ' + p;
+      else if (typeof p === 'number' && typeof n === 'number') extra = ' — ' + ar(p) + ' من ' + ar(n);
+      el.textContent = 'بعيد القراءة: ' + ar(done) + ' من ' + ar(total) + ' — ' + name + extra;
+    });
+    // الشيت اتقفل أو اتفتح بند تاني أثناء القراءة: مانحفظش حاجة
+    if (draft !== d) return;
+    if (r.files) {
+      // saveItem بينادي collectDraft اللي بيقرا الحقول من الشاشة، فلازم الشيت
+      // يترسم بالمحتوى الجديد الأول وإلا النص القديم هيرجع مكانه
+      var fresh = d.content;
+      collectDraft();
+      if (r.ok) draft.content = fresh;
+
+      renderItem();
+      await saveItem();
+    }
+    toast(rereadMsg(r));
+  } catch (e) {
+    toast('مش قادر أكمل إعادة القراءة');
+  } finally {
+    rereadBusy = false;
+    var b = document.getElementById('btnReread');
+    if (b) b.disabled = false;
+  }
+}
+
 async function openFile(fid) {
   var f = null;
   (items() || []).forEach(function (x) { (x.files || []).forEach(function (y) { if (y.fid === fid) f = y; }); });
@@ -664,6 +810,8 @@ function bind() {
   document.getElementById('viewNarr').onclick = function (e) {
     var of = e.target.closest('[data-open-file]');
     if (of) { e.stopPropagation(); openFile(of.getAttribute('data-open-file')); return; }
+    var rr = e.target.closest('[data-reread]');
+    if (rr) { e.stopPropagation(); rereadItemById(rr.getAttribute('data-reread')); return; }
     var tr = e.target.closest('[data-open]');
     if (tr) openItem(tr.getAttribute('data-open'));
   };
@@ -681,6 +829,7 @@ function bind() {
     if (t.id === 'itDel') return deleteItem();
     if (t.id === 'btnAddFile') { document.getElementById('fileIn').click(); return; }
     if (t.id === 'btnAddImg') { document.getElementById('imgIn').click(); return; }
+    if (t.id === 'btnReread') { rereadCurrentDraft(); return; }
     var of = t.closest('[data-open-file]');
     if (of) { openFile(of.getAttribute('data-open-file')); return; }
     var df = t.closest('[data-del-file]');
