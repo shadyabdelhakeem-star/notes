@@ -43,18 +43,25 @@ table.inv{width:100%;min-width:680px;border-collapse:collapse;background:#fff;bo
 table.inv th{background:#f8fafb;text-align:right;padding:9px 8px;font-size:12px;color:var(--ink2);border-bottom:1px solid var(--line);cursor:pointer;white-space:nowrap}
 table.inv td{padding:9px 8px;border-bottom:1px solid var(--line2);vertical-align:top;white-space:normal}
 table.inv tr:last-child td{border-bottom:0}
-table.inv tr.row{cursor:pointer}table.inv tr.row:active{background:var(--soft)}
+table.inv tbody tr{cursor:pointer}table.inv tbody tr:active{background:var(--soft)}
 .sn{display:inline-block;min-width:26px;height:26px;border-radius:99px;background:var(--brand);color:#fff;font-weight:800;font-size:12.5px;text-align:center;line-height:26px;padding:0 6px}
 .tag{display:inline-block;font-size:11px;font-weight:800;border-radius:99px;padding:2px 8px;background:var(--soft);color:var(--brand)}
 .tag.g{background:#f2f4f7;color:var(--ink2)}
 .tag.w{background:var(--warnbg);color:var(--warn)}
-.cell-sum{color:var(--ink2);font-size:12.5px;line-height:1.5;max-width:210px;overflow-wrap:anywhere}
+.cell-sum{color:var(--ink2);font-size:12.5px;line-height:1.5;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
 .tblwrap{width:100%;overflow-x:auto;-webkit-overflow-scrolling:touch}
 .irow{background:#fff;border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin:0 0 9px;box-shadow:var(--sh);cursor:pointer}
 .irow .l1{display:flex;align-items:center;gap:7px;flex-wrap:wrap;margin-bottom:5px}
 .irow .l2{font-size:13px;color:var(--ink2);line-height:1.6}
 .irow .l3{font-size:11.5px;color:var(--ink3);margin-top:4px}
 table.inv{table-layout:fixed}
+table.inv th:nth-child(1){width:46px}
+table.inv th:nth-child(2){width:96px}
+table.inv th:nth-child(3){width:90px}
+table.inv th:nth-child(4){width:78px}
+table.inv th:nth-child(5){width:118px}
+table.inv th:nth-child(6){width:96px}
+table.inv th:nth-child(8){width:74px}
 .card{background:#fff;border:1px solid var(--line);border-radius:var(--r);padding:13px;margin:0 0 11px;box-shadow:var(--sh)}
 .card .top{display:flex;align-items:center;gap:8px;margin-bottom:7px;flex-wrap:wrap}
 .card .meta{font-size:11.5px;color:var(--ink3);margin-inline-start:auto}
@@ -84,9 +91,9 @@ table.inv{table-layout:fixed}
 .pickrow{display:flex;gap:8px;flex-wrap:wrap}
 .pickrow button{flex:1;min-width:120px;padding:12px;border-radius:11px;border:1px dashed #b8c4cc;background:#fbfcfd;font-size:13.5px;font-weight:800;color:var(--ink2);cursor:pointer}
 .preview img{width:100%;max-height:200px;object-fit:contain;border-radius:10px;border:1px solid var(--line);background:#f4f6f8;margin-top:8px}
-.row{display:flex;gap:8px;margin-top:6px}.row button{flex:1;padding:14px;border-radius:12px;font-size:15px;font-weight:800;cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--ink2)}
-.row button.primary{background:var(--brand);border-color:var(--brand);color:#fff}
-.row button.danger{background:var(--dangerbg);border-color:#fda29b;color:var(--danger)}
+.btnrow{display:flex;gap:8px;margin-top:6px}.btnrow button{flex:1;padding:14px;border-radius:12px;font-size:15px;font-weight:800;cursor:pointer;border:1px solid var(--line);background:#fff;color:var(--ink2)}
+.btnrow button.primary{background:var(--brand);border-color:var(--brand);color:#fff}
+.btnrow button.danger{background:var(--dangerbg);border-color:#fda29b;color:var(--danger)}
 .viewer{position:fixed;inset:0;z-index:80;background:#000;display:none;align-items:center;justify-content:center}
 .viewer.on{display:flex}.viewer img{max-width:100%;max-height:100%;object-fit:contain}
 .viewer .x{position:absolute;top:12px;inset-inline-end:12px;background:rgba(255,255,255,.18);color:#fff;border:0;border-radius:99px;width:42px;height:42px;font-size:20px;cursor:pointer}
@@ -179,6 +186,18 @@ function fmtDate(d) {
   var p = String(d).split('T')[0].split('-');
   if (p.length < 3) return d;
   return ar(+p[2]) + ' ' + (MONTH_AR[+p[1] - 1] || p[1]);
+}
+function isoToDmy(iso) {
+  var p = String(iso || '').split('-');
+  return p.length === 3 ? p[2] + '-' + p[1] + '-' + p[0] : '';
+}
+function dmyToIso(s) {
+  s = String(s || '').trim().replace(/[٠-٩]/g, function (d) { return '٠١٢٣٤٥٦٧٨٩'.indexOf(d); });
+  var m = /^(\d{1,2})[-\/.](\d{1,2})[-\/.](\d{2,4})$/.exec(s);
+  if (m) { var y = +m[3]; if (y < 100) y += 2000; return y + '-' + ('0' + m[2]).slice(-2) + '-' + ('0' + m[1]).slice(-2); }
+  var m2 = /^(\d{4})[-\/.](\d{1,2})[-\/.](\d{1,2})$/.exec(s);
+  if (m2) return m2[1] + '-' + ('0' + m2[2]).slice(-2) + '-' + ('0' + m2[3]).slice(-2);
+  return '';
 }
 
 /* ================= الحالة ================= */
@@ -397,7 +416,7 @@ function renderItem() {
   var x = draft;
   var body = '';
   body += '<h2>عنصر <span class="sn">' + ar(x.serial) + '</span>' + (isNew ? ' <span class="tag">جديد</span>' : '') + '</h2>';
-  body += '<div class="fld two"><div><label>التاريخ</label><input type="date" id="itDate" value="' + esc(x.date || '') + '"></div>' +
+  body += '<div class="fld two"><div><label>التاريخ (يوم-شهر-سنة)</label><input type="text" id="itDate" dir="ltr" inputmode="numeric" placeholder="يوم-شهر-سنة" style="text-align:center" value="' + esc(isoToDmy(x.date)) + '"><div class="hint" id="itDateAr">' + esc(fmtDate(x.date) || '—') + '</div></div>' +
     '<div><label>الدور / الموقع</label><select id="itFloor">' + opt(floors(), x.floor) + '</select></div></div>';
   body += '<div class="fld two"><div><label>النوع</label><select id="itType">' + opt(TYPES, x.type) + '</select></div>' +
     '<div><label>التصنيف</label><select id="itCat">' + opt(CATS, x.category) + '</select></div></div>';
@@ -425,16 +444,16 @@ function renderItem() {
     '<div class="content" id="itContent">' + (x.content ? esc(x.content.slice(0, 4000)) : '— مفيش محتوى مستخرج —') + '</div>' +
     (x.content && x.content.length > 4000 ? '<p class="hint">معروض أول ٤٠٠٠ حرف — البحث بيشمل النص كله.</p>' : '') + '</div>';
 
-  body += '<div class="row"><button id="itCancel" type="button">رجوع</button>' +
+  body += '<div class="btnrow"><button id="itCancel" type="button">رجوع</button>' +
     '<button id="itSave" type="button" class="primary">حفظ</button></div>';
-  if (!isNew) body += '<div class="row"><button id="itDel" type="button" class="danger">حذف العنصر</button></div>';
+  if (!isNew) body += '<div class="btnrow"><button id="itDel" type="button" class="danger">حذف العنصر</button></div>';
 
   document.getElementById('itemBody').innerHTML = body;
 }
 
 function collectDraft() {
   var g = function (id) { var e = document.getElementById(id); return e ? e.value : ''; };
-  draft.date = g('itDate');
+  draft.date = dmyToIso(g('itDate')) || draft.date;
   draft.floor = g('itFloor');
   draft.type = g('itType');
   draft.category = g('itCat');
@@ -610,8 +629,8 @@ function renderSettings() {
     '<button id="flAdd" type="button">إضافة</button></div></div>';
   html += '<p class="hint">الحساب: ' + esc(FW.email ? FW.email() : '—') + ' — العناصر: ' + ar(live().length) +
     ' — الملفات: ' + ar(items().reduce(function (s, x) { return s + ((x.files || []).length); }, 0)) + '</p>';
-  html += '<div class="row"><button id="setImport" type="button">⤒ استيراد البيانات الأولية</button></div>';
-  html += '<div class="row"><button id="setClose" type="button" class="primary">تمام</button></div>';
+  html += '<div class="btnrow"><button id="setImport" type="button">⤒ استيراد البيانات الأولية</button></div>';
+  html += '<div class="btnrow"><button id="setClose" type="button" class="primary">تمام</button></div>';
   document.getElementById('setBody').innerHTML = html;
 }
 
@@ -649,6 +668,12 @@ function bind() {
     if (tr) openItem(tr.getAttribute('data-open'));
   };
 
+  document.getElementById('itemBody').addEventListener('input', function (e) {
+    if (e.target && e.target.id === 'itDate') {
+      var el = document.getElementById('itDateAr');
+      if (el) el.textContent = fmtDate(dmyToIso(e.target.value)) || '—';
+    }
+  });
   document.getElementById('itemBody').addEventListener('click', function (e) {
     var t = e.target;
     if (t.id === 'itSave') return saveItem();
