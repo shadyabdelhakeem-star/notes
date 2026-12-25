@@ -68,10 +68,79 @@
   }
 
   /* ---------- DOCX ---------- */
-  async function extractDocx(buf) {
+    async function extractDocx(buf) {
     await loadScript(CDN.mammoth);
-    var r = await window.mammoth.extractRawText({ arrayBuffer: buf });
-    return { text: (r.value || '').replace(/\n{3,}/g, '\n\n').trim() };
+    var r = await window.mammoth.convertToHtml({ arrayBuffer: buf });
+    var doc = new DOMParser().parseFromString(r.value || '', 'text/html');
+    var lines = [];
+
+    function clean(s) { return s.replace(/\s+/g, ' ').trim(); }
+
+    // نص العنصر مع مسافة عند كل <br> أو بلوك داخلي عشان الكلمات ما تلزقش في بعض
+    function flat(node, skipNested) {
+      var out = '';
+      Array.prototype.forEach.call(node.childNodes, function (n) {
+        if (n.nodeType === 3) { out += n.nodeValue; return; }
+        if (n.nodeType !== 1) return;
+        if (skipNested && /^(UL|OL|TABLE)$/.test(n.tagName)) return;
+        if (/^(BR|P|DIV|H[1-6]|UL|OL|LI|TABLE|THEAD|TBODY|TR|TD|TH)$/.test(n.tagName)) out += ' ' + flat(n, skipNested) + ' ';
+        else out += flat(n, skipNested);
+      });
+      return out;
+    }
+
+    function pushLine(s) {
+      s = clean(s);
+      if (s) lines.push(s);
+    }
+
+    // كل صف في سطر — الخلايا المدموجة بتسيب مكانها فاضي عشان الأعمدة ما تتزحزحش
+    function pushTable(table) {
+      var carry = [];
+      lines.push('');
+      Array.prototype.forEach.call(table.rows, function (row) {
+        var cells = [], c = 0;
+
+        Array.prototype.forEach.call(row.cells, function (cell) {
+          while (carry[c] > 0) { carry[c]--; cells[c++] = ''; }
+          var cols = cell.colSpan || 1, down = (cell.rowSpan || 1) - 1;
+          for (var k = 0; k < cols; k++) {
+            cells[c] = k ? '' : clean(flat(cell));
+            carry[c++] = down;
+          }
+        });
+        for (; c < carry.length; c++) {
+          if (carry[c] > 0) carry[c]--;
+          cells[c] = '';
+        }
+        while (cells.length && !cells[cells.length - 1]) cells.pop();
+        if (cells.length) lines.push(cells.join(' | '));
+      });
+      lines.push('');
+    }
+
+    function walk(node) {
+      if (node.nodeType === 3) { pushLine(node.nodeValue); return; }
+      if (node.nodeType !== 1) return;
+      if (node.tagName === 'TABLE') { pushTable(node); return; }
+      if (node.tagName === 'UL' || node.tagName === 'OL') {
+        Array.prototype.forEach.call(node.children, walk);
+        return;
+      }
+      if (node.tagName === 'LI') {
+        // سطر للبند نفسه، وبعده القوائم أو الجداول اللي جواه
+        pushLine(flat(node, true));
+        Array.prototype.forEach.call(node.children, function (n) {
+          if (/^(UL|OL|TABLE)$/.test(n.tagName)) walk(n);
+        });
+
+        return;
+      }
+      pushLine(flat(node));
+    }
+
+    Array.prototype.forEach.call(doc.body.childNodes, walk);
+    return { text: lines.join('\n').replace(/\n{3,}/g, '\n\n').trim() };
   }
 
   /* ---------- XLSX / XLS ---------- */

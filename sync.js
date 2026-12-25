@@ -253,16 +253,27 @@ window.FW = {
     return parts;
   },
 
-  async getFile(fid) {
+    async getFile(fid) {
     if (fileCache[fid]) return fileCache[fid];
-    const f = ((meta && meta.files) || {})[fid];
-    if (!f) return null;
+    // سجل الملف محفوظ على البند نفسه (item.files) — بما فيها البنود المحذوفة
+    let f = null;
+    for (const x of (meta && meta.items) || []) {
+      f = ((x && x.files) || []).find((r) => r && r.fid === fid) || null;
+      if (f) break;
+    }
+    if (!f) throw new Error('سجل الملف مش موجود');
+    const parts = f.parts || [];
+    if (!parts.length) throw new Error('الملف مالوش أجزاء محفوظة');
     const chunks = [];
-    for (const t of f.parts) {
-      const snap = await getDoc(fileRef(t));
+    for (let i = 0; i < parts.length; i++) {
+      const snap = await getDoc(fileRef(parts[i]));
+      let d = '';
       if (snap.exists()) {
-        try { chunks.push(JSON.parse((snap.data() || {}).data || '{}').d || ''); } catch (e) {}
+        try { d = JSON.parse((snap.data() || {}).data || '{}').d || ''; } catch (e) {}
       }
+      // جزء ناقص = ملف تالف، فبنوقف بدل ما نرجّع محتوى مقطوع
+      if (!d) throw new Error('الملف ناقص: الجزء ' + (i + 1) + ' من ' + parts.length + ' مش موجود أو تالف');
+      chunks.push(d);
     }
     const b64 = chunks.join('');
     fileCache[fid] = b64;

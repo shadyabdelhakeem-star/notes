@@ -441,7 +441,7 @@ function renderItem() {
   }
 
   body += '<div class="fld"><label>المحتوى المستخرج' + ((x.files || []).some(function (f) { return f.approx; }) ? ' <span class="tag w">تقريبي — يحتاج مراجعة</span>' : '') + '</label>' +
-    '<div class="content" id="itContent">' + (x.content ? esc(x.content.slice(0, 4000)) : '— مفيش محتوى مستخرج —') + '</div>' +
+    '<div class="content" id="itContent" style="max-height:50vh;overflow:auto">' + (x.content ? esc(x.content) : '— مفيش محتوى مستخرج —') + '</div>' +
     (x.content && x.content.length > 4000 ? '<p class="hint">معروض أول ٤٠٠٠ حرف — البحث بيشمل النص كله.</p>' : '') + '</div>';
 
   body += '<div class="btnrow"><button id="itCancel" type="button">رجوع</button>' +
