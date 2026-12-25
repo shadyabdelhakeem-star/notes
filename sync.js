@@ -16,7 +16,9 @@ import {
 
 const APP = window.FW_APP_ID || "fw";        // مستند النصوص
 const CHUNK = window.FW_CHUNK_PREFIX || (APP + "p");  // مستندات الصور: fwp1, fwp2...
-const MAX_DATA = 850000;                      // أقل من حد القاعدة (900 ألف)
+const MAX_DATA = 850000;
+const FILE_APP = "fwf";
+const PART_CHARS = 600000;                      // أقل من حد القاعدة (900 ألف)
 const LABEL = window.FW_LABEL || document.title || "البرنامج";
 
 const cfg = window.FIREBASE_CONFIG || {};
@@ -35,6 +37,8 @@ let photos = {};            // photoId -> dataURL (كاش محلي)
 let status = "guest";
 let dataCbs = [], statusCbs = [];
 let unsubMeta = null, pushTimer = null, loadedChunks = {};
+let fileCache = {};
+const fileRef = (token) => doc(db, "apps", token, "users", uid);
 
 const K_META = (u) => u ? "fw.meta." + u : "fw.meta";
 const K_PHOTOS = (u) => u ? "fw.photos." + u : "fw.photos";
@@ -63,6 +67,7 @@ const chunkRef = (i) => doc(db, "apps", CHUNK + i, "users", uid);
 
 async function pushMeta() {
   if (!db || !uid || !meta) return;
+  try { if (JSON.stringify(meta).length > 880000) { setStatus("error", "المساحة امتلت — امسح عنصر أو ملف"); return; } } catch (e) {}
   meta.at = new Date().toISOString();
   writeLocal(uid);
   try {
@@ -229,6 +234,48 @@ window.FW = {
     for (const i of order) { loadedChunks[i] = true; await pushChunk(i); }
     await pushMeta();
     setStatus("synced");
+  },
+
+
+  /* ---------- ملفات (مستندات) — أجزاء منفصلة ---------- */
+  async putFile(fid, b64, onProgress) {
+    if (!db || !uid || !meta) throw new Error('noauth');
+    const total = Math.ceil(b64.length / PART_CHARS);
+    const parts = [];
+    for (let i = 0; i < total; i++) {
+      const slice = b64.slice(i * PART_CHARS, (i + 1) * PART_CHARS);
+      const token = FILE_APP + Date.now().toString(36) + Math.random().toString(36).slice(2, 6) + i;
+      const payload = JSON.stringify({ fid: fid, i: i, n: total, d: slice });
+      await setDoc(fileRef(token), { data: payload, at: new Date().toISOString(), updatedAt: serverTimestamp() }, { merge: true });
+      parts.push(token);
+      if (onProgress) onProgress(i + 1, total);
+    }
+    return parts;
+  },
+
+  async getFile(fid) {
+    if (fileCache[fid]) return fileCache[fid];
+    const f = ((meta && meta.files) || {})[fid];
+    if (!f) return null;
+    const chunks = [];
+    for (const t of f.parts) {
+      const snap = await getDoc(fileRef(t));
+      if (snap.exists()) {
+        try { chunks.push(JSON.parse((snap.data() || {}).data || '{}').d || ''); } catch (e) {}
+      }
+    }
+    const b64 = chunks.join('');
+    fileCache[fid] = b64;
+    return b64;
+  },
+
+  dropFile(fid) {
+    if (!meta) return;
+    delete fileCache[fid];
+    if (meta.files) delete meta.files[fid];
+    writeLocal(uid);
+    notifyData();
+    pushMeta();
   },
 
   async signIn() {
