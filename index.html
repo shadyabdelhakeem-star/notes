@@ -746,6 +746,15 @@ function boot() {
   FW.onData(function () {
     var m = M();
     if (m && !m.items) { migrate(m); save(); }
+    if (m && m.items && !m.ownerDefault) {
+      var n = 0;
+      m.items.forEach(function (x) {
+        if (!x.owner || !String(x.owner).trim()) { x.owner = 'الشركة'; n++; }
+      });
+      m.ownerDefault = true;
+      save();
+      if (n) toast('اتحطت «الشركة» جهة مسؤولة على ' + ar(n) + ' عنصر — تقدر تغيّرها من أي عنصر');
+    }
     render();
   });
   render();
